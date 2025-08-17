@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>تحويل الفيديو إلى MP3 / بصمة صوت</title>
+  <!-- مكتبات خارجية عبر CDN: ffmpeg.wasm للتحويل، و ID3 Writer لإضافة معلومات الملف -->
+  <script src="https://unpkg.com/@ffmpeg/ffmpeg@0.12.10/dist/ffmpeg.min.js"></script>
+  <script src="https://unpkg.com/browser-id3-writer@4.4.0/dist/browser-id3-writer.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b1220; --card: #121a2b; --ink: #e8eefc; --muted: #9fb3d9; --accent: #7cc7ff; --brand: #5b9cff;
+      --ok: #2ecc71; --warn: #f39c12; --err: #e74c3c;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, "Noto Sans Arabic", Arial, sans-serif; background: radial-gradient(1200px 600px at 80% -10%, #122341 0%, var(--bg) 55%); color: var(--ink); }
+    header { padding: 28px 16px 8px; text-align: center; }
+    header h1 { margin: 0; font-size: 1.6rem; letter-spacing: 0.5px; }
+    header p { margin: 8px 0 0; color: var(--muted); }
+
+    .wrap { max-width: 980px; margin: 16px auto 80px; padding: 0 16px; }
+    .card { background: linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01)); border: 1px solid rgba(124,199,255,0.15); border-radius: 20px; padding: 18px; box-shadow: 0 10px 40px rgba(0,0,0,0.25); backdrop-filter: blur(6px); }
+
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
+
+    label { display: block; font-weight: 600; margin-bottom: 8px; color: var(--ink); }
+    .control { background: var(--card); border: 1px solid rgba(124,199,255,0.20); border-radius: 14px; padding: 12px 14px; color: var(--ink); outline: none; width: 100%; transition: border-color .2s, box-shadow .2s; }
+    .control:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(124,199,255,0.25); }
+    .muted { color: var(--muted); font-size: 0.95rem; }
+
+    .drop { position: relative; text-align: center; padding: 24px; border: 2px dashed rgba(124,199,255,0.35); border-radius: 16px; background: rgba(18,26,43,0.6); cursor: pointer; }
+    .drop:hover { background: rgba(18,26,43,0.75); }
+    .drop input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+
+    .options { display: flex; gap: 16px; flex-wrap: wrap; }
+    .radio { display: flex; align-items: center; gap: 8px; background: var(--card); border: 1px solid rgba(124,199,255,0.20); padding: 10px 12px; border-radius: 12px; }
+
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 720px) { .row { grid-template-columns: 1fr; } }
+
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+    button { background: linear-gradient(135deg, var(--brand), var(--accent)); color: white; border: 0; padding: 12px 18px; border-radius: 14px; font-weight: 700; cursor: pointer; box-shadow: 0 8px 26px rgba(91,156,255,0.35); transition: transform .04s ease; }
+    button:active { transform: translateY(1px); }
+    button.secondary { background: transparent; border: 1px solid rgba(124,199,255,0.3); color: var(--ink); box-shadow: none; }
+
+    .progress { height: 10px; background: rgba(124,199,255,0.15); border-radius: 999px; overflow: hidden; }
+    .bar { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), #8df5d0); transition: width .2s; }
+
+    .log { margin-top: 10px; white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: rgba(0,0,0,0.25); border: 1px solid rgba(124,199,255,0.15); border-radius: 12px; padding: 12px; max-height: 240px; overflow: auto; }
+
+    .out { margin-top: 16px; display: grid; gap: 10px; }
+    .pill { display: inline-flex; align-items: center; gap: 8px; background: rgba(124,199,255,0.12); border: 1px solid rgba(124,199,255,0.25); padding: 8px 10px; border-radius: 999px; font-size: 0.95rem; }
+    a.download { color: #d6f0ff; text-decoration: none; font-weight: 700; }
+    .ok { color: var(--ok); }
+    .warn { color: var(--warn); }
+    .err { color: var(--err); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🔊 تحويل الفيديو إلى MP3 أو بصمة صوت — يعمل داخل المتصفح</h1>
+    <p class="muted">حمّل فيديوك ⇢ اختر النوع ⇢ اضغط تحويل ⇢ احفظ النتيجة على هاتفك</p>
+  </header>
+
+  <main class="wrap">
+    <section class="card" aria-label="إدخال">
+      <div class="grid">
+        <div>
+          <label>فيديو الإدخال</label>
+          <div class="drop" id="drop">
+            اسحب الفيديو هنا أو انقر للاختيار
+            <input type="file" id="file" accept="video/*,audio/*" />
+          </div>
+          <p class="muted" id="fileInfo">لم يتم اختيار ملف بعد</p>
+        </div>
+        <div class="row">
+          <div>
+            <label for="title">اسم الصوت (العنوان)</label>
+            <input id="title" class="control" placeholder="مثال: محاضرة الأشعة - الفصل الأول" />
+          </div>
+          <div>
+            <label for="artist">اسم المؤلف / الفنان</label>
+            <input id="artist" class="control" placeholder="اسم المحاضر أو الفنان" />
+          </div>
+          <div>
+            <label>نوع الإخراج</label>
+            <div class="options">
+              <label class="radio"><input type="radio" name="mode" value="mp3" checked /> MP3</label>
+              <label class="radio"><input type="radio" name="mode" value="fp" /> بصمة صوت (Fingerprint)</label>
+            </div>
+          </div>
+          <div>
+            <label>الجودة (لـ MP3 فقط)</label>
+            <select id="quality" class="control">
+              <option value="128k">جيدة — 128 kbps</option>
+              <option value="192k" selected>أفضل — 192 kbps</option>
+              <option value="256k">عالية — 256 kbps</option>
+              <option value="320k">أعلى — 320 kbps</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div style="height:12px"></div>
+      <div class="actions">
+        <button id="startBtn">تحويل الآن</button>
+        <button class="secondary" id="clearBtn">تفريغ</button>
+        <span class="pill" id="status">جاهز</span>
+      </div>
+
+      <div style="height:12px"></div>
+      <div class="progress" aria-label="التقدم"><div class="bar" id="bar"></div></div>
+      <div class="log" id="log" aria-live="polite"></div>
+
+      <div class="out" id="out"></div>
+    </section>
+
+    <section class="card" style="margin-top:16px" aria-label="ملاحظات">
+      <ul class="muted" style="margin:0 0 0 1rem; line-height:1.8">
+        <li>كل التحويل يتم محليًا داخل متصفحك (لا يتم رفع الفيديو إلى أي خادم).</li>
+        <li>لبصمة الصوت نقوم باستخراج ملف WAV أحادي 8000Hz ثم نحسب بصمة SHA-256 لبيانات الصوت (مناسبة للمضاهاة الأساسية).</li>
+        <li>لإضافة العنوان واسم المؤلف داخل ملف MP3 نستخدم ID3v2.</li>
+        <li>قد يستغرق التحويل وقتًا حسب حجم الفيديو وقوة جهازك.</li>
+      </ul>
+    </section>
+  </main>
+
+  <script>
+    const { createFFmpeg, fetchFile } = FFmpeg;
+
+    const els = {
+      file: document.getElementById('file'),
+      drop: document.getElementById('drop'),
+      fileInfo: document.getElementById('fileInfo'),
+      title: document.getElementById('title'),
+      artist: document.getElementById('artist'),
+      quality: document.getElementById('quality'),
+      start: document.getElementById('startBtn'),
+      clear: document.getElementById('clearBtn'),
+      bar: document.getElementById('bar'),
+      log: document.getElementById('log'),
+      status: document.getElementById('status'),
+      out: document.getElementById('out')
+    };
+
+    // سحب وإفلات
+    ['dragenter','dragover'].forEach(ev => els.drop.addEventListener(ev, e=>{ e.preventDefault(); els.drop.style.background='rgba(18,26,43,0.75)'; }));
+    ;['dragleave','drop'].forEach(ev => els.drop.addEventListener(ev, e=>{ e.preventDefault(); els.drop.style.background='rgba(18,26,43,0.6)'; }));
+    els.drop.addEventListener('drop', (e)=>{
+      const f = e.dataTransfer.files?.[0];
+      if (f) { els.file.files = e.dataTransfer.files; updateFileInfo(); }
+    });
+    els.file.addEventListener('change', updateFileInfo);
+
+    function updateFileInfo(){
+      const f = els.file.files?.[0];
+      if (!f) { els.fileInfo.textContent = 'لم يتم اختيار ملف بعد'; return; }
+      els.fileInfo.textContent = `الملف: ${f.name} — ${(f.size/1024/1024).toFixed(2)} MB`;
+    }
+
+    function setStatus(text, cls){
+      els.status.textContent = text;
+      els.status.className = 'pill' + (cls? ' ' + cls : '');
+    }
+
+    function appendLog(line){ els.log.textContent += (line + "\n"); els.log.scrollTop = els.log.scrollHeight; }
+    function setProgress(p){ els.bar.style.width = Math.max(0, Math.min(100, p)) + '%'; }
+    function clearOut(){ els.out.innerHTML=''; els.log.textContent=''; setProgress(0); setStatus('جاهز'); }
+
+    els.clear.addEventListener('click', clearOut);
+
+    let ffmpeg; let ffmpegReady = false;
+
+    async function ensureFFmpeg(){
+      if (ffmpegReady) return;
+      ffmpeg = createFFmpeg({
+        log: true,
+        corePath: 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/ffmpeg-core.js'
+      });
+      ffmpeg.setLogger(({ type, message }) => {
+        appendLog(message);
+        if (/time=([0-9:.]+)/.test(message)) {
+          // لا نعرف المدة الكلية بسهولة بدون ffprobe، لذا نبقيها مؤشرًا متزايدًا
+        }
+      });
+      ffmpeg.setProgress(({ ratio }) => setProgress(Math.round(ratio * 100)) );
+      setStatus('تحميل محرك التحويل…', 'warn');
+      await ffmpeg.load();
+      ffmpegReady = true;
+      setStatus('جاهز للتحويل ✅', 'ok');
+    }
+
+    function getMode(){ return document.querySelector('input[name="mode"]:checked').value; }
+
+    function bufToHex(buffer){
+      const b = new Uint8Array(buffer); let s = '';
+      for (let i=0;i<b.length;i++){ const h=b[i].toString(16).padStart(2,'0'); s+=h; }
+      return s;
+    }
+
+    function downloadBlob(blob, filename){
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename; a.className = 'download'; a.textContent = `⬇️ ${filename}`;
+      const wrap = document.createElement('div'); wrap.appendChild(a); wrap.style.marginTop = '6px';
+      els.out.appendChild(wrap);
+    }
+
+    // استخراج بيانات PCM من WAV (نتجاهل ترويسة 44 بايت)
+    function getPCMFromWav(u8){ return u8.subarray(44); }
+
+    async function makeFingerprint(wavU8){
+      const pcm = getPCMFromWav(wavU8);
+      // بصمة بسيطة: SHA-256 للبيانات الخام (أحادية 16-بت/8000Hz)
+      const digest = await crypto.subtle.digest('SHA-256', pcm);
+      return bufToHex(digest);
+    }
+
+    els.start.addEventListener('click', async ()=>{
+      try{
+        const file = els.file.files?.[0];
+        if (!file) { alert('رجاءً اختر ملف فيديو/صوت أولًا'); return; }
+        clearOut(); await ensureFFmpeg();
+
+        const inName = 'input' + (file.name.includes('.')? file.name.slice(file.name.lastIndexOf('.')) : '.mp4');
+        ffmpeg.FS('writeFile', inName, await fetchFile(file));
+
+        const title = (els.title.value || '').trim();
+        const artist = (els.artist.value || '').trim();
+        const mode = getMode();
+
+        if (mode === 'mp3'){
+          setStatus('جارٍ التحويل إلى MP3…', 'warn');
+          const q = els.quality.value || '192k';
+          const outName = 'out.mp3';
+          await ffmpeg.run('-i', inName, '-vn', '-ac', '2', '-ar', '44100', '-b:a', q, outName);
+          const mp3U8 = ffmpeg.FS('readFile', outName);
+
+          // إضافة وسوم ID3 إن توفرت بيانات
+          let finalBuffer = mp3U8.buffer;
+          if (title || artist){
+            try{
+              const writer = new ID3Writer(mp3U8);
+              if (title) writer.setFrame('TIT2', title);
+              if (artist) writer.setFrame('TPE1', [artist]);
+              writer.addTag();
+              finalBuffer = writer.arrayBuffer;
+              appendLog('أضيفت معلومات ID3 (العنوان/المؤلف).');
+            }catch(e){ appendLog('تعذر إضافة ID3، سيتم حفظ الملف بدون وسوم.'); }
+          }
+
+          const blob = new Blob([finalBuffer], { type: 'audio/mpeg' });
+          const baseName = (title || file.name.replace(/\.[^/.]+$/, ''));
+          downloadBlob(blob, `${baseName || 'audio'}.mp3`);
+          setStatus('تم التحويل بنجاح ✅', 'ok');
+        } else {
+          setStatus('إنشاء WAV منخفض (أحادي 8000Hz)…', 'warn');
+          const outWav = 'fingerprint.wav';
+          await ffmpeg.run('-i', inName, '-vn', '-ac', '1', '-ar', '8000', '-f', 'wav', outWav);
+          const wavU8 = ffmpeg.FS('readFile', outWav);
+          const fp = await makeFingerprint(wavU8);
+          appendLog('Fingerprint (SHA-256): ' + fp);
+          const info = `title=${title}\nartist=${artist}\nfilename=${file.name}\nfingerprint=${fp}\n`;
+          const blob = new Blob([info], { type: 'text/plain;charset=utf-8' });
+          const baseName = (title || file.name.replace(/\.[^/.]+$/, ''));
+          downloadBlob(blob, `${baseName || 'audio'}.fingerprint.txt`);
+          setStatus('تم إنشاء البصمة ✅', 'ok');
+
+          // زر نسخ للبصمة
+          const copyBtn = document.createElement('button'); copyBtn.className='secondary'; copyBtn.textContent='نسخ البصمة';
+          copyBtn.addEventListener('click', async ()=>{ await navigator.clipboard.writeText(fp); copyBtn.textContent='✔️ نُسخت'; setTimeout(()=>copyBtn.textContent='نسخ البصمة', 2000); });
+          els.out.appendChild(copyBtn);
+        }
+
+      }catch(err){
+        console.error(err); appendLog(String(err)); setStatus('حدث خطأ', 'err');
+        alert('حدث خطأ أثناء التحويل. جرّب ملفًا آخر أو قلل الجودة.');
+      }
+    });
+  </script>
+</body>
+</html>
